@@ -174,6 +174,98 @@ probed, so the cascade compounds).
 - Repo size: well under 1 MiB (main.ts ≈ 17 KB + STUDY.md + README.md
   + LICENSE + .makefun/owner.json).
 
+## 7. Revision r3 (4 Des 2026, builder-only revision of r2)
+
+Goal: lift the entry off #10.059/13.337 (600,000) by cracking the four
+60-70 puzzles. Outcome, stated plainly: **no score improvement —
+practice stays 600,000 (i001-i006 solved, i007-i010 at 0)**. What r3
+does deliver is a faster, sounder engine (full practice run 13.5 s →
+7.2 s wall) and two real bugs found and fixed in r2's design (below).
+The outputs are byte-identical to r2's (grade-local result_sha256
+1b9f0edf…d50, same as r2), so the revision is strictly better-or-equal
+on every measured axis, but it does not move the rank.
+
+### 7.1 Study of the live top 10 (4 Des ~11:30 WIB)
+- Top 100 entries all score 1,000,000 (10/10 solved); rank 1 is 367
+  bytes, rank 2 386 bytes ("opt-Brotli") — tiny compressed solvers.
+- All top entries are `source_withheld: true`, so no top repo could be
+  cloned or read. Study was therefore by leaderboard data + the brief +
+  our own experiments, not by reading winners' code.
+- The bar for the prize zone is 1,000,000 + smallest size. 600,000
+  cannot reach it; only solving all four 60-70 puzzles would.
+
+### 7.2 Methods measured on the 60-70 puzzles in this revision (all failed)
+Planted grids are iid Bernoulli(0.49-0.53) per cell (generator
+`subject/generate.mjs`), so there is no structure to exploit beyond the
+clues; solutions are numerous but the constraints are weak and
+unstructured. Every method below was prototyped and measured on i007
+(61x66) before being rejected:
+- **WalkSAT / min-conflicts, min-flip line cost** (exact DP cost,
+  validated 3000/3000 vs brute force): cost 938 -> 318 in 20,000 flips
+  (~98 s). Still decreasing but far too slow (~5 ms/flip) and
+  plateauing.
+- **Min-conflicts, block-edit line cost** (O(n) per line): 1166 -> 276
+  in 100,000 flips (~122 s). Best trajectory of the cell-flip family,
+  still plateauing well above 0.
+- **Row-placement simulated annealing** (rows always valid, cost =
+  column block-edit): 1166 -> 712 in 50,000 iters (~15 s). Steady but
+  far too slow to converge.
+- **Genetic algorithm** (population 40 row-valid grids, row-wise
+  crossover, mutation = re-place 1-2 rows): 1070 -> 744 in 1000
+  generations (~13 s). Population converges, progress stalls.
+- **Alternating projections** (each column/row replaced by its closest
+  valid placement, min-Hamming DP validated 2000/2000): reaches a
+  fixed point at 61 bad lines in ~7 ms per sweep and never leaves it,
+  even with random kicks / restarts. The row and column constraint sets
+  are too far apart for projection to bridge.
+- **Fast exact DFS** (O(n*k) line solver + trail backtracking +
+  marginal branching, ~2 ms/node): 5000 nodes on i005 leave 1738/1892
+  cells unknown; the search descends ~45 levels, contradicts, and
+  re-descends — the tree is astronomically large because propagation
+  forces almost nothing on these puzzles.
+- **Greedy-alignment cost + iterated local search**: fast (0.13
+  ms/flip) but the cost landscape is too crude; best 780, stuck.
+Scoring is all-or-nothing per puzzle, so a local search that plateaus
+above 0 scores 0 — none of these methods is worth shipping for the big
+puzzles. They are documented here so the next revision does not retry
+them blindly.
+
+### 7.3 Two bugs found and fixed (r2 design flaws)
+- **Full lines were never verified.** Propagation skipped any line
+  with zero unknown cells, so DFS could assign the last cell of a line
+  to a value that violates that line's clues, and nobody noticed. The
+  line solver itself verifies fully-known lines correctly (validated
+  4000/4000 vs brute force); the skip just never called it. Fix: never
+  skip a line in propagation (a full line is only re-solved when it
+  just became full, so the cost is negligible).
+- **Probing from the post-DFS grid is unsound in practice.** The DFS
+  leaves a partial assignment that is locally feasible but globally
+  dead (a string of guesses, mostly wrong, not yet contradicted).
+  Probing from it forced 1717/1773 cells on i005 and then contradicted
+  (r2 probed from the root grid and forced 60). Fix: probing always
+  starts from the root-propagated grid, which is what r2's code did
+  and what this revision restores.
+Both fixes were verified: probing from the root grid forces 60 cells
+on i005 round 1 (as r2 measured) and the full run scores 600,000.
+
+### 7.4 What changed in the engine (r3 vs r2)
+- Line solver rewritten to O(n*k) with prefix/suffix feasibility
+  tables + a difference array over valid block starts (no per-cell
+  placement enumeration). Validated 4000/4000 random lines vs brute
+  force (0 mismatches).
+- Trail-based DFS (no grid copies) with incremental per-line unknown
+  counts and marginal-guided branching (most biased cell of the most
+  constrained line; more likely value first). A fully assigned grid is
+  verified clue-for-clue before acceptance.
+- DFS budgets sized by puzzle size: 500 nodes (phase A) for
+  <= 2500-cell puzzles, 100 nodes for the 60-70 ones (DFS cannot crack
+  them at any affordable budget, so no wall time is wasted there).
+- Probing kept with r2's adaptive gate (<= 2500 cells, round 1 must
+  force >= 1.5% of unknowns), now correctly rooted at the
+  root-propagated grid.
+- Result: practice 600,000 in 7.2 s wall (3.4 s CPU) vs r2's 13.5 s;
+  two runs byte-identical; grade-local reproduced byte for byte.
+
 ## 6. Known limits / what did not work
 
 - The four 60–70 puzzles are unsolved by every method tried here
